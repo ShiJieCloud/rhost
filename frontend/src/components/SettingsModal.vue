@@ -214,6 +214,16 @@ const PANELS: PanelDef[] = [
         ],
       },
       {
+        label: '本地终端',
+        rows: [
+          { key: 'localShell', title: '默认 Shell', desc: '新打开的本地终端使用的 shell 路径；留空按平台自动检测（macOS/Linux 依次尝试 $SHELL、zsh、bash、sh，Windows 使用 PowerShell）。路径不可执行时自动回退检测结果', kind: 'text', width: 220, placeholder: '/bin/zsh（留空自动检测）', keywords: '本地 终端 shell zsh bash fish powershell cmd wsl 默认 路径 自动检测' },
+          { key: 'localArgs', title: '启动参数', desc: '传递给 shell 的参数，按空白切分；需要登录 shell 时填 -l', kind: 'text', width: 220, placeholder: '-l（留空无参数）', keywords: '本地 终端 启动 参数 args 登录 shell -l' },
+          { key: 'localCwd', title: '工作目录', desc: '启动时进入的目录；留空使用用户主目录，填写的目录不存在时启动失败并提示', kind: 'text', width: 220, placeholder: '留空使用用户主目录', keywords: '本地 终端 工作 目录 cwd 路径 home 主目录' },
+          { key: 'localEnv', title: '环境变量', desc: '进入 shell 时注入的环境变量，每行一条 KEY=VALUE；TERM 与 COLORTERM 由终端能力契约固定，不在此覆盖', kind: 'textarea', rows: 4, placeholder: 'KEY=VALUE\n每行一条', keywords: '本地 终端 环境 变量 env KEY VALUE 注入 TERM COLORTERM' },
+          { key: 'localCommand', title: '启动命令', desc: '进入 shell 后自动执行的命令，例如 git status；留空不执行', kind: 'text', width: 260, placeholder: 'git status（留空不执行）', keywords: '本地 终端 启动 命令 command 自动 执行' },
+        ],
+      },
+      {
         label: '环境变量', extra: 'envEditor',
         rows: [],
       },
@@ -403,7 +413,7 @@ const PANELS: PanelDef[] = [
       {
         label: '终端渲染',
         rows: [
-          { key: 'gpuAccel', title: 'GPU 加速', desc: '开启使用 WebGL 渲染，异常自动降级；关闭使用 DOM 渲染，可解决花屏问题', kind: 'switch', keywords: 'gpu 加速 渲染 硬件 webgl canvas dom 花屏' },
+          { key: 'gpuAccel', title: 'GPU 加速', desc: '开启使用 WebGL 渲染，异常自动降级；已知问题：macOS 下选中终端文本时可能出现字形观感变化或拖选轻微抖动，可关闭本项改用 DOM 渲染规避，关闭也可解决花屏问题', kind: 'switch', keywords: 'gpu 加速 渲染 硬件 webgl canvas dom 花屏 选中 抖动 字体 wkwebview' },
         ],
       },
       {

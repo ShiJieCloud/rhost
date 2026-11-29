@@ -31,8 +31,11 @@ export const filtered = computed(() => {
 /** 后端 StoredHost → 前端 Host（补齐运行时状态默认值） */
 function storedToHost(s: StoredHost): Host {
   const extra = (s.extra ?? {}) as Record<string, unknown>
+  const rawLocal = (extra.local ?? {}) as Record<string, unknown>
+  const str = (v: unknown) => (typeof v === 'string' ? v : '')
   return {
     id: s.id,
+    connType: s.connType || 'ssh',
     user: s.user,
     ip: s.ip,
     port: s.port,
@@ -52,6 +55,16 @@ function storedToHost(s: StoredHost): Host {
       typeof extra.keepalive === 'number' && extra.keepalive >= 0
         ? extra.keepalive
         : undefined,
+    local:
+      s.connType === 'local'
+        ? {
+            shell: str(rawLocal.shell),
+            args: str(rawLocal.args),
+            cwd: str(rawLocal.cwd),
+            env: str(rawLocal.env),
+            command: str(rawLocal.command),
+          }
+        : undefined,
     // password 不入 JSON，连接时从钥匙串按需读取
   }
 }
@@ -61,6 +74,7 @@ function hostToStored(h: Host, connType: string): StoredHost {
   const extra: Record<string, unknown> = {}
   if (h.tunnels?.length) extra.tunnels = h.tunnels
   if (h.keepalive !== undefined) extra.keepalive = h.keepalive
+  if (connType === 'local' && h.local) extra.local = h.local
   return {
     id: h.id,
     connType,

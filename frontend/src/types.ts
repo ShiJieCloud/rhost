@@ -58,6 +58,20 @@ export interface TunnelStatus {
   error?: string
 }
 
+/** 本地终端配置（与 StoredHost.extra.local 双向转换） */
+export interface LocalProfile {
+  /** 空 = 按平台自动检测默认 shell */
+  shell: string
+  /** 启动参数，按空白切分 */
+  args: string
+  /** 空 = 用户主目录 */
+  cwd: string
+  /** 环境变量，每行一条 KEY=VALUE */
+  env: string
+  /** 启动命令，空 = 不自动执行 */
+  command: string
+}
+
 export interface Host {
   id: string
   user: string
@@ -73,6 +87,10 @@ export interface Host {
   mem: string
   uptime: string
   group: string
+  /** 连接类型：'ssh' | 'sftp' | 'local'；缺省按 'ssh' 处理 */
+  connType?: string
+  /** 本地终端配置（仅 connType='local'；缺省使用「设置 → 本地终端」全局默认） */
+  local?: LocalProfile
   /** SSH 端口转发规则列表（持久化在 StoredHost.extra.tunnels） */
   tunnels?: TunnelRule[]
   /** 登录密码（明文暂存，TODO: 迁移到系统钥匙串 tauri-plugin-keyring） */

@@ -7,6 +7,7 @@ mod fonts;
 mod ipc;
 mod known_hosts;
 mod localfs;
+mod localterm;
 mod lock;
 mod metrics;
 mod motd;
@@ -15,6 +16,7 @@ mod store;
 mod sysmon;
 
 use applog::events as ev;
+use localterm::LocalTermManager;
 use ssh::manager::SessionManager;
 use tauri::{Manager, RunEvent, WebviewUrl, webview::WebviewWindowBuilder};
 
@@ -215,12 +217,15 @@ pub fn run() {
         })
         // 会话池注入全局状态，供命令按 session_id 查找
         .manage(SessionManager::new())
+        // 本地 PTY 会话池：与 SSH 池并列，控制命令在 ipc 层双池路由
+        .manage(LocalTermManager::new())
         // AI 对话进行中请求的取消令牌表（按 scope 索引）
         .manage(ai::AiState::default())
         // 应用锁/会话锁解锁失败限速表（内存态，重启清零）
         .manage(lock::LockState::default())
         .invoke_handler(tauri::generate_handler![
             ipc::connect_ssh,
+            ipc::connect_local,
             ipc::write_terminal,
             ipc::resize_terminal,
             ipc::tunnel_start,
@@ -304,7 +309,9 @@ pub fn run() {
                 let shutdown_instant = std::time::Instant::now();
 
                 let manager = app_handle.state::<SessionManager>();
-                let active = tauri::async_runtime::block_on(manager.session_count());
+                let local_manager = app_handle.state::<LocalTermManager>();
+                let active = tauri::async_runtime::block_on(manager.session_count())
+                    + tauri::async_runtime::block_on(local_manager.session_count());
                 applog::emit(
                     log::Level::Info,
                     "app",
@@ -314,7 +321,8 @@ pub fn run() {
                     Some(serde_json::json!({ "active_sessions": active })),
                 );
 
-                let closed = tauri::async_runtime::block_on(manager.shutdown_all());
+                let closed = tauri::async_runtime::block_on(manager.shutdown_all())
+                    + tauri::async_runtime::block_on(local_manager.shutdown_all());
                 applog::emit(
                     log::Level::Info,
                     "app",

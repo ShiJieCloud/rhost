@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
+use crate::localterm::{LocalShellConfig, LocalTermManager};
 use crate::ssh::session::connect_and_auth;
 use crate::ssh::sftp::{SftpTransferOptions, TransferProgress};
 use crate::ssh::{AuthMethod, HostKeyCheck, HostKeyPolicy, SessionConfig, SessionManager};
@@ -257,33 +258,107 @@ pub async fn connect_ssh(
     Ok(ConnectResult { session_id })
 }
 
-/// 写入前端键盘原始字节到 PTY
+/// 本地终端建连入参（camelCase，与前端 payload 对齐）
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalConnectPayload {
+    /// 空 = 按平台默认顺序自动检测
+    #[serde(default)]
+    pub shell: Option<String>,
+    /// 按空白切分；空 = 无参数
+    #[serde(default)]
+    pub args: Option<String>,
+    /// 空 = 用户主目录；显式指定但不存在时建连失败
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// 追加注入的环境变量 `[key, value]`
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+    /// 启动命令：spawn 后写入 PTY 执行
+    #[serde(default)]
+    pub command: Option<String>,
+    pub cols: u32,
+    pub rows: u32,
+}
+
+/// 建立本地 PTY 会话（zsh/bash/fish/sh，Windows PowerShell/CMD/WSL）。
+///
+/// 与 `connect_ssh` 同构：每会话独立 channel 直推二进制帧；
+/// 后续 write/resize/disconnect 复用同名命令，由 ipc 层双池路由。
+#[tauri::command]
+pub async fn connect_local(
+    payload: LocalConnectPayload,
+    channel: Channel<Vec<u8>>,
+    manager: State<'_, LocalTermManager>,
+) -> Result<ConnectResult, String> {
+    slow_span!("connect_local");
+    let cfg = LocalShellConfig {
+        shell: payload.shell,
+        args: payload.args,
+        cwd: payload.cwd,
+        env: payload.env,
+        command: payload.command,
+        cols: payload.cols,
+        rows: payload.rows,
+    };
+    let (session_id, mut frame_rx) = manager.create(cfg).await.map_err(|e| {
+        log::error!("connect_local 失败: {e}");
+        e.to_string()
+    })?;
+
+    tauri::async_runtime::spawn(async move {
+        while let Some(frame) = frame_rx.recv().await {
+            if channel.send(frame).is_err() {
+                break;
+            }
+        }
+    });
+
+    Ok(ConnectResult { session_id })
+}
+
+/// 写入前端键盘原始字节到 PTY（双池路由：先 SSH 池，未命中查本地池）
 #[tauri::command]
 pub async fn write_terminal(
     session_id: &str,
     data: Vec<u8>,
     manager: State<'_, SessionManager>,
+    local_manager: State<'_, LocalTermManager>,
 ) -> Result<(), String> {
     slow_span!("write_terminal");
-    manager.write(session_id, data).await.map_err(|e| {
-        log::error!("write_terminal 失败 (session={session_id}): {e}");
-        e.to_string()
-    })
+    if manager.has_session(session_id).await {
+        return manager.write(session_id, data).await.map_err(|e| {
+            log::error!("write_terminal 失败 (session={session_id}): {e}");
+            e.to_string()
+        });
+    }
+    local_manager
+        .write(session_id, data)
+        .await
+        .map_err(|e| {
+            log::error!("write_terminal 失败 (local session={session_id}): {e}");
+            e.to_string()
+        })
 }
 
-/// 同步 PTY 窗口尺寸：xterm fit 得到新行列后调用，远端 vim/top 随即重绘
+/// 同步 PTY 窗口尺寸：xterm fit 得到新行列后调用，vim/top 随即重绘（双池路由）
 #[tauri::command]
 pub async fn resize_terminal(
     session_id: &str,
     cols: u32,
     rows: u32,
     manager: State<'_, SessionManager>,
+    local_manager: State<'_, LocalTermManager>,
 ) -> Result<(), String> {
     slow_span!("resize_terminal");
-    manager
-        .resize(session_id, cols, rows)
-        .await
-        .map_err(|e| e.to_string())
+    match manager.resize(session_id, cols, rows).await {
+        Ok(()) => Ok(()),
+        Err(crate::ssh::SshError::NotFound) => local_manager
+            .resize(session_id, cols, rows)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /* =========================================================
@@ -356,14 +431,18 @@ pub async fn tunnel_stop(
         .map_err(|e| e.to_string())
 }
 
-/// 断开会话：取消令牌触发全部后台任务退出，并从会话池移除
+/// 断开会话：取消令牌触发全部后台任务退出，并从会话池移除。
+/// 双池路由：SSH 池未命中时转本地池（两边均幂等，不存在视为成功）。
 #[tauri::command]
 pub async fn disconnect_session(
     session_id: &str,
     manager: State<'_, SessionManager>,
+    local_manager: State<'_, LocalTermManager>,
 ) -> Result<(), String> {
     slow_span!("disconnect_session");
-    manager.disconnect(session_id).await;
+    if !manager.disconnect(session_id).await {
+        local_manager.disconnect(session_id).await;
+    }
     Ok(())
 }
 

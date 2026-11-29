@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import { appWindow, detectPlatform } from '../../lib/tauri'
 import AppLogo from '../AppLogo.vue'
 import AppLockButton from '../AppLockButton.vue'
-import { showNewConn } from '../../stores/hosts'
+import ContextMenu, { type MenuItem } from './ContextMenu.vue'
+import { hosts, showNewConn } from '../../stores/hosts'
 import { showSettings } from '../../stores/settings'
 import { toast } from '../../composables/useToast'
 import {
-  appView, dockVisible, openDock, rightPanelVisible, searchTick, sidebarVisible, toggleDock,
+  appView, dockVisible, openDefaultLocal, openDock, openSession, rightPanelVisible, searchTick, sidebarVisible, toggleDock,
 } from '../../stores/session'
 
 // macOS 由原生 Overlay 红绿灯渲染（左侧安全区）；Windows/Linux 前端自绘右侧窗口按钮
@@ -23,9 +25,38 @@ async function onMaximize() {
   await w?.toggleMaximize()
 }
 
-function onNew() {
-  showNewConn.value = true
+/* ---- 新建按钮：单个扁平按钮 + 内联小三角，点击统一展开菜单 ---- */
+const newMenuVisible = ref(false)
+const newMenuPos = ref({ x: 0, y: 0 })
+const newMenuItems = computed<MenuItem[]>(() => {
+  const items: MenuItem[] = [
+    { heading: '新建' },
+    { label: '新建连接…', shortcut: '⌘T', icon: 'M12 5v14M5 12h14', action: () => { showNewConn.value = true } },
+    { label: '打开本地终端', icon: 'M4 17l6-6-6-6M12 19h8', action: () => openDefaultLocal() },
+  ]
+  // 最近连接：在线优先取前 3 台，与 TerminalPane 空态逻辑保持一致
+  const recent = [...hosts.value]
+    .sort((a, b) => (a.status === 'online' ? 0 : 1) - (b.status === 'online' ? 0 : 1))
+    .slice(0, 3)
+  if (recent.length) {
+    items.push({ divider: true })
+    items.push({ heading: '最近连接' })
+    for (const h of recent) {
+      items.push({
+        icon: 'M3 4h18v5H3zM3 12h18v5H3zM7 6.5h3M7 14.5h3',
+        label: h.id,
+        action: () => openSession(h.id),
+      })
+    }
+  }
+  return items
+})
+function openNewMenu(e: MouseEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  newMenuPos.value = { x: r.left, y: r.bottom + 4 }
+  newMenuVisible.value = true
 }
+const newBtnOpen = () => newMenuVisible.value
 
 function goHome() {
   appView.value = 'home'
@@ -63,10 +94,15 @@ function onSettings() {
       <span>Rhost</span>
     </div>
 
-    <!-- 新建 -->
-    <button class="tb-btn primary" title="新建连接" @click="onNew">
-      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-      <span class="btn-text">新建</span>
+    <!-- 新建（扁平按钮 + 内联小三角，点击展开菜单：新建连接 / 本地终端） -->
+    <button
+      class="tb-btn new-btn"
+      :class="{ open: newBtnOpen() }"
+      title="新建连接 / 本地终端"
+      @click="openNewMenu"
+    >
+      <svg viewBox="0 0 24 24" class="plus"><path d="M12 5v14M5 12h14"/></svg>
+      <svg viewBox="0 0 24 24" class="chev"><path d="M6 9l6 6 6-6"/></svg>
     </button>
 
     <!-- 搜索 -->
@@ -144,4 +180,12 @@ function onSettings() {
       </button>
     </div>
   </header>
+
+  <ContextMenu
+    v-if="newMenuVisible"
+    v-model:visible="newMenuVisible"
+    :x="newMenuPos.x"
+    :y="newMenuPos.y"
+    :items="newMenuItems"
+  />
 </template>

@@ -253,6 +253,8 @@ const docVisible = ref(typeof document === 'undefined' ? true : document.visibil
 const metricsTarget = computed<{ id: string; iface: string | null; intervalMs: number } | null>(() => {
   const s = activeSession.value
   if (!s || s.state !== 'online' || !s.backendId) return null
+  // 本地会话无远端指标：不启动采集，面板展示占位
+  if (s.kind === 'local') return null
   // 应用锁门控：应用锁定全停
   if (appLocked.value) return null
   if (!autoRefresh.value || !rightPanelVisible.value || !panelVisible.value || !docVisible.value) {

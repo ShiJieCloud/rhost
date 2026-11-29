@@ -2452,6 +2452,30 @@ body {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
+/* 新建按钮：扁平工具栏风，略宽于普通 icon-only 按钮，内联小三角指示下拉 */
+.tb-btn.new-btn {
+  width: 40px;
+  gap: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.tb-btn.new-btn .plus {
+  width: 15px;
+  height: 15px;
+}
+.tb-btn.new-btn .chev {
+  width: 7px;
+  height: 7px;
+  margin-left: 1px;
+  opacity: 0.8;
+}
+.tb-btn.new-btn.open,
+.tb-btn.new-btn.open:hover:not(:disabled) {
+  background: var(--hover-overlay-strong);
+  color: var(--fg);
+}
 .tb-btn .badge {
   position: absolute;
   top: 4px;

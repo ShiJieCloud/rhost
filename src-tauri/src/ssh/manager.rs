@@ -397,4 +397,9 @@ impl SessionManager {
     pub async fn session_count(&self) -> usize {
         self.sessions.read().await.len()
     }
+
+    /// 会话是否属于本池（ipc 层双池路由判定，避免对本地会话先去 SSH 池试写）
+    pub async fn has_session(&self, session_id: &str) -> bool {
+        self.sessions.read().await.contains_key(session_id)
+    }
 }

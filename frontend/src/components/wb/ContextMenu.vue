@@ -10,8 +10,12 @@ export interface MenuItem {
   disabled?: boolean
   danger?: boolean
   divider?: boolean
+  /** 分组标题：渲染为小号大写字母标题行，不绑定 click，不参与键盘导航 */
+  heading?: string
   /** 勾选态：为 true 时在图标位置渲染对勾（用于「显示隐藏文件」这类开关项） */
   checked?: boolean
+  /** 小圆点：为 true 时在图标位置渲染 6px 状态圆（用于最近连接、在线状态等轻量标识） */
+  dot?: boolean
   action?: () => void
 }
 
@@ -22,11 +26,12 @@ const props = defineProps<{ x: number; y: number; items: MenuItem[] }>()
 const MENU_W = 184
 const ITEM_H = 28
 const DIV_H = 9
+const HD_H = 22
 const PAD_Y = 4
 
 /* 菜单高度预估（与 CSS 固定行高一致 + 上下边框 2px），用于视口边缘检测 */
 const estH = computed(() =>
-  props.items.reduce((h, i) => h + (i.divider ? DIV_H : ITEM_H), PAD_Y * 2 + 2),
+  props.items.reduce((h, i) => h + (i.divider ? DIV_H : i.heading ? HD_H : ITEM_H), PAD_Y * 2 + 2),
 )
 
 /* 边缘夹取后的实际渲染坐标；四周预留 GAP，且 max-height 兜底可滚动 */
@@ -45,7 +50,7 @@ function clampPos() {
 /* 键盘导航 */
 const activeIdx = ref(-1)
 const actionIdx = computed(() =>
-  props.items.map((i, idx) => (!i.divider && !i.disabled ? idx : -1)).filter(i => i >= 0),
+  props.items.map((i, idx) => (!i.divider && !i.heading && !i.disabled ? idx : -1)).filter(i => i >= 0),
 )
 
 watch(visible, (v) => {
@@ -62,7 +67,7 @@ watch(() => props.items, () => {
 
 function pick(idx: number) {
   const item = props.items[idx]
-  if (!item || item.disabled || item.divider) return
+  if (!item || item.disabled || item.divider || item.heading) return
   visible.value = false
   item.action?.()
 }
@@ -150,14 +155,16 @@ watch(appLocked, (locked) => {
          :style="{ left: pos.left + 'px', top: pos.top + 'px', width: MENU_W + 'px' }">
       <template v-for="(item, idx) in items" :key="idx">
         <div v-if="item.divider" class="ctx-sep"></div>
+        <div v-else-if="item.heading" class="ctx-heading">{{ item.heading }}</div>
         <div v-else class="ctx-item"
              :class="{ disabled: item.disabled, danger: item.danger, active: activeIdx === idx }"
              @click="pick(idx)" @mouseenter="activeIdx = idx">
-          <svg class="ctx-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          <svg v-if="!item.dot" class="ctx-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path v-if="item.checked" d="M5 12l4 4 10-10"/>
             <path v-else-if="item.icon" :d="item.icon"/>
           </svg>
+          <span v-else class="ctx-dot"></span>
           <span class="ctx-label">{{ item.label }}</span>
           <span v-if="item.shortcut" class="ctx-shortcut">{{ item.shortcut }}</span>
         </div>
@@ -171,7 +178,7 @@ watch(appLocked, (locked) => {
    不使用 backdrop-filter，与 Toast、终端浮动工具栏保持一致 */
 .ctx-menu{
   position:fixed;z-index:9999;
-  padding:4px 0;
+  padding:5px;
   max-height:calc(100vh - 8px);
   overflow-y:auto;
   background:var(--bg-popup);
@@ -180,22 +187,40 @@ watch(appLocked, (locked) => {
   box-shadow:var(--shadow-popup);
   user-select:none;
 }
+/* 分组标题：小号大写字母，与 IDEA 风格一致，不参与交互 */
+.ctx-heading{
+  padding:4px 8px 3px;
+  font-size:10.5px;
+  letter-spacing:0.08em;
+  text-transform:uppercase;
+  color:var(--muted);
+  font-weight:600;
+  line-height:14px;
+}
 .ctx-item{
-  display:flex;align-items:center;gap:8px;
-  height:28px;padding:0 10px;margin:0 4px;
+  display:flex;align-items:center;gap:10px;
+  height:30px;padding:0 8px;
   border-radius:5px;
-  font-size:12px;color:var(--text);
+  font-size:12.5px;color:var(--fg);
   cursor:pointer;white-space:nowrap;
   transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease);
 }
-.ctx-item.active{background:var(--hover);color:var(--fg-strong)}
+.ctx-item.active{background:var(--accent);color:var(--on-accent)}
 .ctx-item.disabled{color:var(--muted-2);cursor:default}
 .ctx-item.danger{color:var(--danger)}
-.ctx-icon{width:14px;height:14px;flex-shrink:0;color:var(--muted)}
-.ctx-item.active .ctx-icon{color:var(--fg-strong)}
+.ctx-icon{width:15px;height:15px;flex-shrink:0;color:var(--muted)}
+.ctx-item.active .ctx-icon{color:var(--on-accent);opacity:0.9}
 .ctx-item.danger .ctx-icon{color:var(--danger)}
 .ctx-item.disabled .ctx-icon{color:var(--muted-2)}
-.ctx-label{flex:1;overflow:hidden;text-overflow:ellipsis}
-.ctx-shortcut{font-size:11px;color:var(--muted-2);margin-left:10px}
-.ctx-sep{height:1px;margin:4px 10px;background:var(--border)}
+/* 小圆点：最近连接、轻量状态标识 */
+.ctx-dot{
+  flex:0 0 auto;
+  width:6px;height:6px;border-radius:50%;
+  background:var(--muted);
+}
+.ctx-item.active .ctx-dot{background:var(--on-accent)}
+.ctx-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ctx-shortcut{flex-shrink:0;font-size:11px;color:var(--muted);margin-left:auto;padding-left:16px}
+.ctx-item.active .ctx-shortcut{color:rgba(255,255,255,0.8)}
+.ctx-sep{height:1px;margin:5px 4px;background:var(--border)}
 </style>

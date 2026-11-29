@@ -704,14 +704,16 @@ fn cap_output(s: &str) -> (bool, String) {
     (true, s[..end].to_string())
 }
 
-/// 执行只读工具：经 SessionManager 查找会话，exec_collect 执行 shell 命令。
-/// 工具名白名单 + 单引号转义防止注入；exec channel 与 PTY 共享同一 SSH 连接。
+/// 执行只读工具：双池路由（SSH 优先 → 本地 PTY 旁路），exec_collect 执行 shell 命令。
+/// 工具名白名单 + 单引号转义防止注入；SSH exec channel 与 PTY 共享同一连接，
+/// 本地会话直接 spawn 子进程复用 PTY shell 配置。
 #[tauri::command]
 pub async fn ai_exec_tool(
     session_id: String,
     tool_name: String,
     args: String,
     state: State<'_, crate::ssh::manager::SessionManager>,
+    local_manager: State<'_, crate::localterm::LocalTermManager>,
     ai_state: State<'_, AiState>,
 ) -> Result<ToolExecResult, String> {
     let cmd = match build_tool_command(&tool_name, &args) {
@@ -743,8 +745,35 @@ pub async fn ai_exec_tool(
 
     // 登记取消令牌：会话切换时前端调 ai_cancel_execs 取消在飞 exec
     let token = ai_state.register_exec(&session_id);
-    let exec_fut = state.exec_collect(&session_id, &cmd, std::time::Duration::from_secs(10));
-    // exec_collect 与取消令牌竞速：令牌取消时 exec_fut 被 drop → 通道关闭
+
+    // 双池路由：SSH 优先 → 本地 PTY 旁路；未命中返回明确错误。
+    // 两边 Future 统一 Box 成相同类型 Result<ExecOutput, String>，
+    // 池名用于 applog 标注路由来源。
+    let (pool_name, exec_fut): (&'static str, std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::ssh::session::ExecOutput, String>> + Send>>) = if state.has_session(&session_id).await {
+        (
+            "ssh",
+            Box::pin(async {
+                state
+                    .exec_collect(&session_id, &cmd, std::time::Duration::from_secs(10))
+                    .await
+                    .map_err(|e| e.to_string())
+            }),
+        )
+    } else if local_manager.has_session(&session_id).await {
+        (
+            "local",
+            Box::pin(async {
+                local_manager
+                    .exec_collect(&session_id, &cmd, std::time::Duration::from_secs(10))
+                    .await
+                    .map_err(|e| e.to_string())
+            }),
+        )
+    } else {
+        return Err(format!("会话不存在: {session_id}"));
+    };
+
+    // exec_collect 与取消令牌竞速：令牌取消时 exec_fut 被 drop → 通道关闭 / 子进程 kill
     let result = tokio::select! {
         _ = token.cancelled() => {
             applog::emit(
@@ -753,7 +782,7 @@ pub async fn ai_exec_tool(
                 applog::events::AI_TOOL_EXEC_CANCELLED,
                 Some(&session_id),
                 "AI 工具执行被取消",
-                Some(serde_json::json!({ "tool_name": tool_name })),
+                Some(serde_json::json!({ "tool_name": tool_name, "pool": pool_name })),
             );
             ToolExecResult {
                 output: String::new(),
@@ -779,6 +808,7 @@ pub async fn ai_exec_tool(
                         "exit_code": exit_code,
                         "timed_out": timed_out,
                         "truncated": truncated,
+                        "pool": pool_name,
                     })),
                 );
                 ToolExecResult {
@@ -788,15 +818,14 @@ pub async fn ai_exec_tool(
                     timed_out,
                 }
             }
-            // 通道级故障（会话不存在/channel_open_session 失败等）：无任何输出
-            Err(_) => {
+            Err(e) => {
                 applog::emit(
                     log::Level::Error,
                     "ai",
                     applog::events::AI_TOOL_EXEC_FAILED,
                     Some(&session_id),
                     "AI 工具执行通道级故障",
-                    Some(serde_json::json!({ "tool_name": tool_name })),
+                    Some(serde_json::json!({ "tool_name": tool_name, "error": e.to_string() })),
                 );
                 ToolExecResult {
                     output: String::new(),

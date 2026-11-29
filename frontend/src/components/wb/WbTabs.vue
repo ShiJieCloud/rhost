@@ -6,7 +6,7 @@ import {
   closeOtherSessions, closeSessionsToLeft, closeSessionsToRight,
   closeDisconnectedSessions, closeAllSessions,
   reconnectBackend, disconnectSession, setSessionAlias,
-  duplicateSession, isDuplicating, openDock,
+  duplicateSession, isDuplicating, openDock, saveSessionAsLocalProfile,
 } from '../../stores/session'
 import { showNewConn } from '../../stores/hosts'
 import { toast } from '../../composables/useToast'
@@ -45,6 +45,17 @@ const tabMenuItems = computed<MenuItem[]>(() => {
       disabled: isBusy || isDuplicating(s.id),
       action: () => { void duplicateSession(s.id) },
     },
+    // 本地会话：把当前实际生效的参数固化为可复用配置
+    ...(s.kind === 'local'
+      ? [{
+          label: '另存为本地配置…',
+          action: () => {
+            void saveSessionAsLocalProfile(s.id).then(name => {
+              if (name) toast(`已保存为本地配置「${name}」`, 'ok', 2400)
+            })
+          },
+        }]
+      : []),
     {
       label: '重新连接',
       disabled: !['idle', 'offline', 'reconnecting'].includes(s.state),
@@ -69,7 +80,8 @@ const tabMenuItems = computed<MenuItem[]>(() => {
     { divider: true },
     {
       label: '打开 SFTP 面板',
-      disabled: s.state !== 'online',
+      // 本地会话无远端文件系统
+      disabled: s.state !== 'online' || s.kind === 'local',
       action: () => { activeSessionId.value = s.id; openDock('sftp') },
     },
   ]

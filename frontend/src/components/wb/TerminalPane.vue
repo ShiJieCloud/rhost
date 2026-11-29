@@ -21,8 +21,8 @@ import { report, TERMINAL_RENDERER } from '../../stores/applog'
 import { accentColor, resolvedTheme, terminalPalette } from '../../styles/theme'
 import {
   activeReconnectAttempt, activeSession, activeSessionId, attachTerminal,
-  autoReconnectDelayMs, detachTerminal, disconnectSession, openSession, reconnectBackend,
-  reconnectTick, resizeTerminal, sendInput, sessions,
+  autoReconnectDelayMs, detachTerminal, disconnectSession, openDefaultLocal, openSession,
+  reconnectBackend, reconnectTick, resizeTerminal, sendInput, sessions,
 } from '../../stores/session'
 import type { Session, SessionState } from '../../stores/session'
 import type { HostStatus } from '../../types'
@@ -1078,7 +1078,7 @@ function dotClass(status: HostStatus) {
           </svg>
           新建连接
         </button>
-        <button class="btn" @click="showNewConn = true">
+        <button class="btn" @click="openDefaultLocal()">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M7 9.5L9.5 12L7 14.5"/><path d="M13 14.5h4"/>
             <rect x="2.5" y="4" width="19" height="16" rx="3"/>

@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowRef, triggerRef, watch } from 'vue'
 import { Channel, invoke } from '@tauri-apps/api/core'
-import type { Host } from '../types'
-import { hosts } from './hosts'
+import type { Host, LocalProfile } from '../types'
+import { addHost, hosts } from './hosts'
 import { savedSettings } from './settings'
 import { clearSessionTunnels, handleTunnelFrame, restoreOnReconnect, startSavedOnConnect, tunnelSnapshots } from './tunnels'
 import { isTauri } from '../lib/tauri'
@@ -15,10 +15,15 @@ import { recordTerminalInput, clearCommandHistory } from './commandHistory'
 export type SessionState = 'idle' | 'connecting' | 'online' | 'reconnecting' | 'offline'
 export type AppView = 'home' | 'workbench'
 
+/** 会话类型：本地 PTY 与远程 SSH 在连接、重连与周边面板上分流 */
+export type SessionKind = 'ssh' | 'local'
+
 export interface Session {
   /** 前端本地会话 id（uuid，非主机 id；同一主机复用同一会话） */
   id: string
   host: Host
+  /** 连接类型，由 host.connType 派生（缺省 ssh） */
+  kind: SessionKind
   state: SessionState
   startedAt: number
   /** 后端 SSH 会话 id（connect_ssh 返回的 uuid）；未连接/已断开为 undefined */
@@ -642,6 +647,11 @@ async function connectBackend(
   trustFp?: string,
   trustPersist = true,
 ) {
+  // 本地 PTY 与 SSH 完全不同的建连路径：无密码、无主机密钥、无保活
+  if (s.kind === 'local') {
+    await connectLocal(s, cols, rows)
+    return
+  }
   if (!isTauri) {
     deliver(s.id, textEncoder.encode('\x1b[33m[dev] 浏览器模式无 Tauri 后端，无法建立 SSH 连接\x1b[0m\r\n'))
     setSessionState(s.id, 'offline')
@@ -714,6 +724,18 @@ async function connectBackend(
     s.retryAt = null
     s.resetSeq++
     setSessionState(s.id, 'online')
+    // 建连期间 xterm 可能已 fit 到新尺寸，而那时 backendId 尚未设置，
+    // resizeTerminal 会把该次变更直接丢弃且不补发，远端 PTY 便停在建连时的旧列宽：
+    // 列宽偏大时远端 shell 的 PROMPT_SP 填充会折行，屏幕上残留一行 "%"。
+    // 这里按最新记录尺寸补发一次（termSizes 在该尺寸被丢弃前已更新）。
+    const size = termSizes.get(s.id)
+    if (size) {
+      void invoke('resize_terminal', {
+        sessionId: res.sessionId,
+        cols: size.cols,
+        rows: size.rows,
+      }).catch(() => {})
+    }
     // 端口转发：首连按 tunnelAutoStart 批量启动 enabled 规则；重连按期望集恢复
     //（内部各自清理旧快照/期望集；失败只 toast，不回滚连接状态、不写终端缓冲）
     if (wasReconnecting) void restoreOnReconnect(s)
@@ -764,6 +786,182 @@ async function connectBackend(
     // 初次连接/手动重连失败不自动续试，等待用户操作
     if (reconnectAttemptMap.has(s.id)) scheduleAutoReconnect(s.id)
   }
+}
+
+/* =========================================================
+ *  本地终端（local-terminal-design.md）
+ * ========================================================= */
+
+/** 一键打开的临时会话主机 id：不写入 hosts / connections.json，不参与重启恢复 */
+const LOCAL_TEMP_HOST_ID = 'local-default'
+
+/** 一键打开使用的内置只读主机描述对象 */
+const LOCAL_TEMP_HOST: Host = {
+  id: LOCAL_TEMP_HOST_ID,
+  user: '',
+  ip: 'localhost',
+  port: 0,
+  os: '本地终端',
+  color: 'green',
+  label: '本地',
+  tag: '本地',
+  status: 'online',
+  lat: null,
+  cpu: '—',
+  mem: '—',
+  uptime: '—',
+  group: '默认',
+  connType: 'local',
+}
+
+/** 会话实际生效的本地配置：绑定的主机配置优先，否则回落全局默认设置 */
+export function resolveLocalProfile(host: Host): LocalProfile {
+  if (host.local) return { ...host.local }
+  return {
+    shell: savedSettings.localShell,
+    args: savedSettings.localArgs,
+    cwd: savedSettings.localCwd,
+    env: savedSettings.localEnv,
+    command: savedSettings.localCommand,
+  }
+}
+
+/** 多行 KEY=VALUE 文本 → 后端 env 数组；忽略空行与无 `=` 的行 */
+function parseLocalEnv(text: string): [string, string][] {
+  const out: [string, string][] = []
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    const eq = line.indexOf('=')
+    if (eq <= 0) continue
+    out.push([line.slice(0, eq), line.slice(eq + 1)])
+  }
+  return out
+}
+
+/**
+ * 建立本地 PTY 会话：复用帧处理、代次门与孤儿清理，建连成功路径与 SSH 一致。
+ * 无密码解析、无主机密钥 TOFU、无 keepalive、无端口转发恢复。
+ */
+async function connectLocal(s: Session, cols: number, rows: number) {
+  if (!isTauri) {
+    deliver(s.id, textEncoder.encode('\x1b[33m[dev] 浏览器模式无 Tauri 后端，无法启动本地终端\x1b[0m\r\n'))
+    setSessionState(s.id, 'offline')
+    return
+  }
+  setSessionState(s.id, s.state === 'reconnecting' ? 'reconnecting' : 'connecting')
+  const gen = (connectGen.get(s.id) ?? 0) + 1
+  connectGen.set(s.id, gen)
+
+  const channel = new Channel<number[] | ArrayBuffer | Uint8Array>()
+  channel.onmessage = raw => {
+    if (gen !== connectGen.get(s.id)) return
+    handleFrame(s.id, toU8(raw))
+  }
+
+  try {
+    const profile = resolveLocalProfile(s.host)
+    const res = await invoke<ConnectResult>('connect_local', {
+      payload: {
+        // 空串 = 后端自动检测 / 默认值
+        shell: profile.shell || undefined,
+        args: profile.args || undefined,
+        cwd: profile.cwd || undefined,
+        env: parseLocalEnv(profile.env),
+        command: profile.command || undefined,
+        cols,
+        rows,
+      },
+      channel,
+    })
+    if (gen !== connectGen.get(s.id)) {
+      void invoke('disconnect_session', { sessionId: res.sessionId }).catch(() => {})
+      return
+    }
+    s.backendId = res.sessionId
+    reconnectAttemptMap.delete(s.id)
+    manualClosed.delete(s.id)
+    pendingFrames.delete(s.id)
+    s.disconnectReason = ''
+    s.retryAt = null
+    s.resetSeq++
+    setSessionState(s.id, 'online')
+    // 建连期间 xterm 可能已 fit 到新尺寸，而那时 backendId 尚未设置，
+    // resizeTerminal 会把该次变更直接丢弃且不补发，PTY 便停在建连时的旧列宽：
+    // 列宽偏大时 zsh 的 PROMPT_SP 填充会折行，屏幕上残留一行 "%"。
+    // 这里按最新记录尺寸补发一次（termSizes 在该尺寸被丢弃前已更新）。
+    const size = termSizes.get(s.id)
+    if (size) {
+      void invoke('resize_terminal', {
+        sessionId: res.sessionId,
+        cols: size.cols,
+        rows: size.rows,
+      }).catch(() => {})
+    }
+  } catch (e) {
+    if (gen !== connectGen.get(s.id)) return
+    // 错误只进浮层字段，不写入终端缓冲
+    s.disconnectReason = `启动失败：${String(e)}`
+    s.retryAt = null
+    setSessionState(s.id, 'offline')
+  }
+}
+
+/** 空状态「本地终端」一键打开：使用全局默认配置的临时会话，零弹窗零配置 */
+export function openDefaultLocal() {
+  const id = crypto.randomUUID()
+  appView.value = 'workbench'
+  sessions.value.push({
+    id,
+    host: { ...LOCAL_TEMP_HOST },
+    kind: 'local',
+    state: 'connecting',
+    startedAt: Date.now(),
+    disconnectReason: '',
+    retryAt: null,
+    resetSeq: 0,
+    alias: '',
+  })
+  activeSessionId.value = id
+  persistSessions()
+}
+
+/** 标签右键「另存为本地配置」：把当前本地会话实际生效的参数固化为可复用主机配置，
+ *  并把当前会话重新绑定到该配置（随后参与多开、别名、批量关闭与重启恢复）。 */
+export async function saveSessionAsLocalProfile(sessionId: string): Promise<string | null> {
+  const s = sessions.value.find(x => x.id === sessionId)
+  if (!s || s.kind !== 'local') return null
+  const profile = resolveLocalProfile(s.host)
+
+  const shellName = profile.shell.trim().split(/[\\/]/).pop() || '默认 Shell'
+  const base = `本地 · ${shellName}`
+  let name = base
+  let n = 2
+  while (hosts.value.some(h => h.id === name)) name = `${base} ${n++}`
+
+  const host: Host = {
+    id: name,
+    user: '',
+    ip: 'localhost',
+    port: 0,
+    os: '本地终端',
+    color: 'cyan',
+    label: name.replace(/[^a-zA-Z0-9一-龥]/g, '').slice(0, 2).toUpperCase() || 'LT',
+    tag: '本地',
+    status: 'idle',
+    lat: null,
+    cpu: '—',
+    mem: '—',
+    uptime: '—',
+    group: '默认',
+    connType: 'local',
+    local: profile,
+  }
+  await addHost(host, 'local')
+  s.host = host
+  if (!s.alias) s.alias = name
+  persistSessions()
+  return name
 }
 
 /**
@@ -1068,11 +1266,14 @@ export async function reconnectBackend(id: string) {
 function persistSessions() {
   if (!isTauri) return
   patchUiState({
-    sessions: sessions.value.map(s => ({
-      sessionId: s.id,
-      hostId: s.host.id,
-      alias: s.alias,
-    })),
+    // 一键打开的临时本地会话（LOCAL_TEMP_HOST_ID）不持久化：刷新即消失，设计如此
+    sessions: sessions.value
+      .filter(s => s.host.id !== LOCAL_TEMP_HOST_ID)
+      .map(s => ({
+        sessionId: s.id,
+        hostId: s.host.id,
+        alias: s.alias,
+      })),
   })
 }
 
@@ -1099,16 +1300,20 @@ export function restoreSessions() {
   const valid = entries.filter(e => e.sessionId && e.hostId && hosts.value.some(h => h.id === e.hostId))
   if (!valid.length) return
   // 懒连接：仅活跃会话（最后打开的）立即建连，其余恢复为 idle（灰点"空闲"），切 tab 时再连
-  const restored: Session[] = valid.map((e, i) => ({
-    id: e.sessionId,
-    host: hosts.value.find(h => h.id === e.hostId)!,
-    state: (i === valid.length - 1 ? 'connecting' : 'idle') as SessionState,
-    startedAt: Date.now(),
-    disconnectReason: '',
-    retryAt: null,
-    resetSeq: 0,
-    alias: e.alias,
-  }))
+  const restored: Session[] = valid.map((e, i) => {
+    const host = hosts.value.find(h => h.id === e.hostId)!
+    return {
+      id: e.sessionId,
+      host,
+      kind: host.connType === 'local' ? 'local' : 'ssh',
+      state: (i === valid.length - 1 ? 'connecting' : 'idle') as SessionState,
+      startedAt: Date.now(),
+      disconnectReason: '',
+      retryAt: null,
+      resetSeq: 0,
+      alias: e.alias,
+    }
+  })
   const activeId = restored[restored.length - 1]!.id
   sessions.value = restored
   activeSessionId.value = activeId
@@ -1118,17 +1323,21 @@ export function restoreSessions() {
 export function openSession(hostId: string) {
   const host = hosts.value.find(h => h.id === hostId)
   if (!host) return
-  if (host.status === 'offline') return
+  const isLocal = host.connType === 'local'
+  // 本地终端没有在线状态概念；远程主机仍拦截离线主机
+  if (!isLocal && host.status === 'offline') return
   appView.value = 'workbench'
-  // 同一主机复用已打开的会话，不重复建连
-  const existing = sessions.value.find(s => s.host.id === hostId)
-  if (existing) {
-    activeSessionId.value = existing.id
-    return
+  // 同一远程主机复用已打开的会话；本地配置允许同配置多开
+  if (!isLocal) {
+    const existing = sessions.value.find(s => s.host.id === hostId)
+    if (existing) {
+      activeSessionId.value = existing.id
+      return
+    }
   }
   const id = crypto.randomUUID()
   sessions.value.push({
-    id, host, state: 'connecting', startedAt: Date.now(),
+    id, host, kind: isLocal ? 'local' : 'ssh', state: 'connecting', startedAt: Date.now(),
     disconnectReason: '', retryAt: null, resetSeq: 0, alias: '',
   })
   activeSessionId.value = id
@@ -1249,6 +1458,7 @@ export async function duplicateSession(sourceSessionId: string): Promise<string 
     sessions.value.push({
       id: newId,
       host: source.host,
+      kind: source.kind,
       state: 'connecting',
       startedAt: Date.now(),
       disconnectReason: '',

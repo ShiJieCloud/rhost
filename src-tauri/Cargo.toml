@@ -25,7 +25,9 @@ tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
 russh = "0.63.3"
 russh-sftp = "3.0.1"
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "sync", "time", "io-util", "fs"] }
+# 本地终端 PTY：Unix forkpty + Windows ConPTY（见 local-terminal-design.md）
+portable-pty = "0.9"
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "sync", "time", "io-util", "fs", "process"] }
 tokio-util = "0.7.19"
 uuid = { version = "1.26.1", features = ["v4"] }
 bytes = "1.12.1"

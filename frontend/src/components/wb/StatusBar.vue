@@ -10,7 +10,9 @@ import AppLockButton from '../AppLockButton.vue'
 const statusText = () => {
   const s = activeSession.value
   if (!s) return { cls: 'idle', label: '未连接' }
-  if (s.state === 'online') return { cls: 'ok', label: '已连接' }
+  if (s.state === 'online') {
+    return { cls: 'ok', label: s.kind === 'local' ? '本地会话' : '已连接' }
+  }
   if (s.state === 'connecting') return { cls: 'info', label: '连接中…' }
   if (s.state === 'reconnecting') {
     return activeReconnectAttempt.value > 0

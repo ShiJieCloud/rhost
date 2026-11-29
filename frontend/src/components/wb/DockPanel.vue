@@ -217,6 +217,8 @@ let remoteReqSeq = 0 // 竞态守卫：快速切目录/切会话时丢弃过期�
 
 async function loadRemote(path?: string, quiet = false, recordHistory = true): Promise<boolean> {
   const backendId = activeSession.value?.backendId
+  // 本地会话无远端文件系统：不发起 SFTP 调用
+  if (activeSession.value?.kind === 'local') return false
   if (!isTauri || !backendId) return false // 浏览器 dev 模式 / 未连接：保持空列表
   if (sftpLocked.value) return false // 锁定期间不发起远端浏览，保留锁定前列表
   const req = ++remoteReqSeq
@@ -2254,10 +2256,17 @@ watch(activeSftpCwd, (cwd) => {
 
 /* ---- Dock tab 切换（状态在 store，供顶部工具栏等外部入口同步） ---- */
 const activeTab = dockTab
+/** 本地会话仅有日志页签可用：SFTP / 端口转发依赖远端 SSH 通道 */
+const localSession = computed(() => activeSession.value?.kind === 'local')
 function switchTab(tab: 'sftp' | 'log' | 'tunnel') {
+  if (localSession.value && tab !== 'log') return
   activeTab.value = tab
   expandDock() // 折叠状态下点击 tab 时一并展开
 }
+// 切到本地会话时若当前停在远端页签，回落日志页
+watch(localSession, isLocal => {
+  if (isLocal && activeTab.value !== 'log') activeTab.value = 'log'
+})
 
 /* ---- 应用日志（数据源：stores/applog，后端 Hub 订阅推送；面板显示 = 磁盘文件内容） ----
    日志行模型 PanelLogEntry 由 store 提供（id=seq 全局唯一、time 已格式化、msg 含 kv 文本）。
@@ -2689,7 +2698,8 @@ onUnmounted(() => {
         日志
       </button>
 
-      <button class="dock-tab" :class="{ active: activeTab === 'tunnel' }" title="端口转发"
+      <button class="dock-tab" :class="{ active: activeTab === 'tunnel' }"
+              :disabled="localSession" :title="localSession ? '本地会话不支持端口转发' : '端口转发'"
               @click="switchTab('tunnel')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
              stroke-linecap="round" stroke-linejoin="round">
@@ -2700,7 +2710,8 @@ onUnmounted(() => {
         端口转发
       </button>
 
-      <button class="dock-tab" :class="{ active: activeTab === 'sftp' }" title="文件管理"
+      <button class="dock-tab" :class="{ active: activeTab === 'sftp' }"
+              :disabled="localSession" :title="localSession ? '本地会话不支持 SFTP' : '文件管理'"
               @click="switchTab('sftp')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
              stroke-linecap="round" stroke-linejoin="round">

@@ -58,6 +58,17 @@ export interface AppSettings {
   /** 自动重连最大尝试次数，0 表示不限次数 */
   autoReconnectMaxAttempts: number
   env: EnvVar[]
+  /* ---- 本地终端（仅对新打开的本地会话生效，已打开会话不变） ---- */
+  /** 默认 shell 路径：空 = 按平台自动检测 */
+  localShell: string
+  /** 启动参数：按空白切分，空 = 无参数 */
+  localArgs: string
+  /** 工作目录：空 = 用户主目录 */
+  localCwd: string
+  /** 环境变量：每行一条 KEY=VALUE */
+  localEnv: string
+  /** 启动命令：进入后自动执行，空 = 不执行 */
+  localCommand: string
   /* ---- 快捷键 ---- */
   'key.newTab': string
   'key.closeTab': string
@@ -213,6 +224,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
     { key: 'EDITOR', value: 'nvim' },
     { key: 'LANG', value: 'zh_CN.UTF-8' },
   ],
+
+  localShell: '',
+  localArgs: '',
+  localCwd: '',
+  localEnv: '',
+  localCommand: '',
 
   'key.newTab': '⌘+T',
   'key.closeTab': '⌘+W',

@@ -13,7 +13,7 @@ import type { HostColor, TunnelRule, TunnelType } from '../types'
 /* =========================================================
    类型与表单定义（数据驱动）
    ========================================================= */
-type ConnType = 'ssh' | 'sftp' | 'local' | 'serial' | 'docker' | 'telnet'
+type ConnType = 'ssh' | 'sftp' | 'serial' | 'docker' | 'telnet'
 type Values = Record<string, string>
 
 interface FieldOption { v: string; t: string }
@@ -48,7 +48,6 @@ const ICONS: Record<string, string> = {
   shell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg>',
   env: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6 6 1-4 4 1 6-6-3-6 3 1-6-4-4 6-1z"/></svg>',
   ssh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>',
-  local: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
   serial: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 01-6 6 6 6 0 01-6-6V8zM12 18v4"/></svg>',
   docker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18v3a5 5 0 01-5 5H8a5 5 0 01-5-5v-3z"/><path d="M7 12V9h3v3M12 12V9h3v3M12 8V5h3v3"/></svg>',
   telnet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 010 18 15 15 0 010-18z"/></svg>',
@@ -59,7 +58,6 @@ const ICONS: Record<string, string> = {
 const TYPES: { v: ConnType; t: string; icon: string; sub: string }[] = [
   { v: 'ssh', t: 'SSH', icon: 'ssh', sub: 'SSH · 安全远程主机连接' },
   { v: 'sftp', t: 'SFTP', icon: 'sftp', sub: 'SFTP · 安全文件传输' },
-  { v: 'local', t: '本地', icon: 'local', sub: '本地 Shell 会话' },
   { v: 'serial', t: '串口', icon: 'serial', sub: '串口设备连接' },
   { v: 'docker', t: 'Docker', icon: 'docker', sub: 'Docker 容器终端' },
   { v: 'telnet', t: 'Telnet', icon: 'telnet', sub: 'Telnet 网络设备连接' },
@@ -321,42 +319,6 @@ const FORMS: Record<ConnType, { cards: CardDef[] }> = {
               { v: 'accept', t: '自动接受' },
               { v: 'strict', t: '严格拒绝未知' },
             ] },
-        ],
-      },
-    ],
-  },
-
-  local: {
-    cards: [
-      {
-        id: 'basic', title: '基本信息', icon: 'info',
-        desc: '本地 Shell 会话的基本设置。',
-        summary: v => [v.name, v.shell].filter(Boolean).join(' · '),
-        fields: [
-          { label: '名称', name: 'name', span: 1, placeholder: '可选' },
-          { label: '分组', name: 'group', span: 1, type: 'select', value: GROUP_OPTIONS[2], options: GROUP_OPTS },
-          { label: 'Shell', name: 'shell', span: 1, required: true, type: 'select', value: '/bin/zsh',
-            options: [
-              { v: '/bin/zsh', t: 'Zsh' },
-              { v: '/bin/bash', t: 'Bash' },
-              { v: '/bin/fish', t: 'Fish' },
-              { v: 'powershell.exe', t: 'PowerShell' },
-              { v: 'cmd.exe', t: 'CMD' },
-              { v: 'wsl.exe', t: 'WSL' },
-            ] },
-          { label: '启动参数', name: 'args', span: 1, placeholder: '-l' },
-          { label: '工作目录', name: 'cwd', span: 1, placeholder: '留空使用默认目录' },
-          { label: '标签', name: 'tags', span: 1, type: 'tags',
-            placeholder: '输入后回车' },
-        ],
-      },
-      {
-        id: 'env', title: '环境与启动', icon: 'env',
-        desc: '进入 Shell 时注入的环境变量和自动执行的命令。',
-        summary: v => [v.env && '环境变量', v.command && '启动命令'].filter(Boolean).join(' · '),
-        fields: [
-          { label: '环境变量', name: 'env', span: 2, type: 'textarea', placeholder: 'KEY=VALUE\n每行一条' },
-          { label: '启动命令', name: 'command', span: 2, placeholder: '进入后自动执行，如：git status' },
         ],
       },
     ],
@@ -1058,7 +1020,7 @@ function autoName(v: Values): string {
     case 'docker':
       return v.container
     default:
-      return v.shell || '本地终端'
+      return v.name || '新建连接'
   }
 }
 
