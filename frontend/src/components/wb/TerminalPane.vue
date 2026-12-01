@@ -12,6 +12,7 @@ import AppLogo from '../AppLogo.vue'
 import ContextMenu, { type MenuItem } from './ContextMenu.vue'
 import { toast } from '../../composables/useToast'
 import { registerTerm, unregisterTerm } from '../../lib/termRegistry'
+import { TermGutter, gutterWidth } from '../../lib/termGutter'
 import { addToAiChat } from '../../stores/aiQuote'
 import { openSnippetEditor } from '../../stores/snippetDraft'
 import { hosts, showNewConn } from '../../stores/hosts'
@@ -46,6 +47,18 @@ interface TermInst {
 const termInsts = new Map<string, TermInst>()
 /** 会话 id → 挂载容器元素 */
 const termEls = new Map<string, HTMLElement>()
+/** 会话 id → 左侧行元信息层容器 / 实例 */
+const gutterEls = new Map<string, HTMLElement>()
+const gutterInsts = new Map<string, TermGutter>()
+
+/** 行号层开关：时间戳依赖行号，两者都开启时才渲染时间列 */
+const gutterOn = computed(() => savedSettings.termLineNumbers)
+const gutterTime = computed(() => savedSettings.termLineNumbers && savedSettings.termTimeStamps)
+/** 行号层宽度（px）：按回滚上限的位数 + 字号估算，避免行号变长时反复重排 */
+const gutterCssWidth = computed(() => (gutterOn.value
+  ? `${gutterWidth(savedSettings.fontSize, savedSettings.scrollback + 64, gutterTime.value)}px`
+  : '0px'))
+const termFontFamily = computed(() => resolveTerminalFontFamily(savedSettings.fontFamily))
 
 const wrapEl = ref<HTMLElement | null>(null)
 let resizeObs: ResizeObserver | null = null
@@ -233,7 +246,7 @@ function openTermMenu(id: string, x: number, y: number) {
       },
     },
     { divider: true },
-    { label: '清屏', icon: ICON_CLEAR, action: () => inst.term.clear() },
+    { label: '清屏', icon: ICON_CLEAR, action: () => clearTerminal(id) },
     { label: '全选', icon: ICON_SELECT, shortcut: '⌘A', action: () => inst.term.selectAll() },
   ]
   termMenuPos.value = { x, y }
@@ -272,10 +285,42 @@ function setTermEl(id: string, el: Element | null) {
     // 模板容器就绪即补挂载：覆盖 watch(activeSessionId) 之外的时机
     // （恢复会话 / 首次进入工作台时 watch 已错过赋值，容器渲染才是可靠锚点）
     if (id === activeSessionId.value) mountTerminal(id)
+    ensureGutter(id)
   } else {
     termEls.delete(id)
   }
 }
+
+/** v-for 行号层容器 ref 收集 */
+function setGutterEl(id: string, el: Element | null) {
+  if (el instanceof HTMLElement) {
+    gutterEls.set(id, el)
+    ensureGutter(id)
+  } else {
+    gutterEls.delete(id)
+  }
+}
+
+/** 按当前设置创建/更新/销毁某会话的行号层（幂等）。
+ *  xterm 实例与容器都就绪且开关开启时才创建；关闭时立即 dispose 并清空 DOM。 */
+function ensureGutter(id: string) {
+  const el = gutterEls.get(id)
+  const inst = termInsts.get(id)
+  if (!el || !inst) return
+  const existing = gutterInsts.get(id)
+  if (!gutterOn.value) {
+    existing?.dispose()
+    gutterInsts.delete(id)
+    return
+  }
+  if (existing) {
+    existing.update({ timeStamps: gutterTime.value })
+    return
+  }
+  gutterInsts.set(id, new TermGutter(el, inst.term, { timeStamps: gutterTime.value }))
+}
+
+
 
 /** 按当前 gpuAccel 设置为终端选择并挂载渲染器：开启时 WebGL → Canvas → DOM 逐级降级，
  *  关闭时使用内置 DOM 渲染器（不挂载 addon）。返回渲染器 addon 引用与标识。
@@ -410,6 +455,8 @@ function mountTerminal(id: string) {
   // 注册数据回调（sink）并触发后端 SSH 连接；connect 时带上当前终端尺寸
   attachTerminal(id, bytes => term.write(bytes), term.cols, term.rows)
   term.focus()
+  // xterm 就绪后补建行号层（容器 ref 可能先于实例到达）
+  ensureGutter(id)
 }
 
 /** 光标设置（样式/闪烁）变更 → 实时应用到全部已有终端实例。
@@ -444,6 +491,8 @@ watch(
     await nextTick()
     const id = activeSessionId.value
     if (id) safeFit(id)
+    // 行高/字号变化后行号层需要重新测量行高并重绘
+    for (const g of gutterInsts.values()) g.refresh()
   },
 )
 
@@ -458,6 +507,8 @@ watch(
       inst.rendererAddon = undefined
       inst.rendererAddon = applyRenderer(inst.term).addon
     }
+    // 不同渲染器的字号取整可能不同，重新测量行高
+    for (const g of gutterInsts.values()) g.refresh()
   },
 )
 
@@ -469,12 +520,29 @@ watch(
       if (!ids.includes(id)) {
         // 先移除自定义监听（copy capture），再 dispose xterm
         for (const d of inst.disposables) d.dispose()
+        gutterInsts.get(id)?.dispose()
+        gutterInsts.delete(id)
+        gutterEls.delete(id)
         unregisterTerm(id)
         inst.term.dispose()
         termInsts.delete(id)
         termEls.delete(id)
       }
     }
+  },
+)
+
+/** 行号层开关/时间戳开关变更 → 对所有会话建/销行号层；宽度变化会改变终端可用
+ *  宽度，需对当前可见会话重新 fit（隐藏 Tab 由切回时的 safeFit 补算）。 */
+watch(
+  () => [savedSettings.termLineNumbers, savedSettings.termTimeStamps] as const,
+  async () => {
+    for (const id of sessions.value.map(s => s.id)) {
+      ensureGutter(id)
+    }
+    await nextTick()
+    const id = activeSessionId.value
+    if (id) safeFit(id)
   },
 )
 
@@ -486,6 +554,8 @@ watch(activeSessionId, async id => {
   // Dock 覆盖终端（容器高度不足一行）时 safeFit 自动跳过，拉回后补 fit
   safeFit(id)
   termInsts.get(id)?.term.focus()
+  // 容器从 display:none 恢复后才有真实尺寸，行号层需重新测量
+  gutterInsts.get(id)?.refresh()
 })
 
 watch(reconnectTick, () => {
@@ -671,7 +741,16 @@ function termScrollBottom() {
 }
 
 function clearScreen() {
-  activeTerm()?.clear()
+  const id = activeSessionId.value
+  if (id) clearTerminal(id)
+}
+
+/** 本地清屏：xterm 清空缓冲后同步重置行号/时间，避免行号继续累加 */
+function clearTerminal(id: string) {
+  const inst = termInsts.get(id)
+  if (!inst) return
+  inst.term.clear()
+  gutterInsts.get(id)?.reset()
 }
 
 /* ---- 广播命令（一次发送到多个会话） ---- */
@@ -915,16 +994,32 @@ function dotClass(status: HostStatus) {
     </div>
 
     <!-- 终端：每会话一个 xterm 容器，v-show 保持实例存活 -->
-    <div v-show="hasSessions" class="terminal" :class="{ 'bcast-on': bcastOpen }">
-      <div
-        v-for="s in sessions"
-        :key="s.id"
-        v-show="s.id === activeSessionId"
-        :ref="el => setTermEl(s.id, el as Element | null)"
-        class="term-instance"
-      >
-        <!-- 终端：xterm 容器；v-show 保持实例存活，切换标签不重建 -->
-      </div>
+    <div
+      v-show="hasSessions"
+      class="terminal"
+      :class="{ 'bcast-on': bcastOpen, 'gutter-on': gutterOn, 'gutter-time': gutterTime }"
+      :style="{
+        '--term-gutter-w': gutterCssWidth,
+        '--term-font-size': `${savedSettings.fontSize}px`,
+        '--term-font-family': termFontFamily,
+      }"
+    >
+      <template v-for="s in sessions" :key="s.id">
+        <!-- 行元信息层：在 xterm 之外，不参与选区与复制 -->
+        <div
+          v-show="s.id === activeSessionId"
+          :ref="el => setGutterEl(s.id, el as Element | null)"
+          class="term-gutter"
+          aria-hidden="true"
+        ></div>
+        <div
+          v-show="s.id === activeSessionId"
+          :ref="el => setTermEl(s.id, el as Element | null)"
+          class="term-instance"
+        >
+          <!-- 终端：xterm 容器；v-show 保持实例存活，切换标签不重建 -->
+        </div>
+      </template>
     </div>
 
     <!-- ============ 连接/断线/重连/终态：统一用顶部状态条，全程不遮挡快照 ============ -->

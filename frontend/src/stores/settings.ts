@@ -44,6 +44,10 @@ export interface AppSettings {
   /** 自定义 MOTD ASCII LOGO（多行文本）；仅 motdLogoOn 开启时生效 */
   motdLogo: string
   scrollback: number
+  /** 终端左侧显示绝对行号（含回滚历史）；gutter 在 xterm 之外，不参与文本选择与复制 */
+  termLineNumbers: boolean
+  /** 终端左侧显示每行写入时间戳（需开启行号）；按写入批次近似到秒 */
+  termTimeStamps: boolean
   /** 历史命令面板每会话保留的最大条数（10~500，消费侧夹取）；内存态，关闭会话即清空 */
   commandHistoryLimit: number
   trimOnCopy: boolean
@@ -201,6 +205,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   motdLogoOn: false,
   motdLogo: '',
   scrollback: 10000,
+  termLineNumbers: false,
+  termTimeStamps: false,
   commandHistoryLimit: 50,
   trimOnCopy: true,
   pasteGuard: false,

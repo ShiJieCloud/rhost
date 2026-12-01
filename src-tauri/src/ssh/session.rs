@@ -278,6 +278,21 @@ else
     PROMPT_COMMAND=\"_rh_cwd_hook${{PROMPT_COMMAND:+;$PROMPT_COMMAND}}\" ;;
   esac
 fi
+# OSC 133 语义提示符：A=提示符开始，C=命令开始执行，D=命令结束（带退出码）。
+# 前端据此识别「命令 + 输出」块并做输出折叠；未开启折叠时这些序列被 xterm 静默忽略。
+# bash 用 PROMPT_COMMAND + PS0（4.4+），zsh 用 precmd/preexec；均前置注入、不覆盖用户钩子。
+_rh_osc133_precmd() {{ _rh_rc=$?; printf '\\033]133;D;%s\\007\\033]133;A\\007' \"$_rh_rc\"; }}
+_rh_osc133_preexec() {{ printf '\\033]133;C\\007'; }}
+if [ -n \"$ZSH_VERSION\" ]; then
+  precmd_functions=( _rh_osc133_precmd \"${{precmd_functions[@]}}\" )
+  preexec_functions=( _rh_osc133_preexec \"${{preexec_functions[@]}}\" )
+else
+  case \"$PROMPT_COMMAND;\" in *\";_rh_osc133_precmd;\"*) ;; *)
+    PROMPT_COMMAND=\"_rh_osc133_precmd${{PROMPT_COMMAND:+;$PROMPT_COMMAND}}\" ;;
+  esac
+  # PS0（bash 4.4+）在命令执行前展开；保留用户已有 PS0 内容
+  case \"$PS0\" in *']133;C'*) ;; *) PS0=\"\\033]133;C\\007${{PS0}}\" ;; esac
+fi
 rm -f '{path}'
 printf '\\033]6666;rhinit\\007'
 "

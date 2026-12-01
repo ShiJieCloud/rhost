@@ -3000,6 +3000,8 @@ body {
   min-height: 0;
 }
 .terminal {
+  --term-gutter-w: 0px;
+
   position: relative;
 
   height: 100%;
@@ -3007,13 +3009,67 @@ body {
 
   background: var(--bg-app);
 }
+/* 行元信息层：与 xterm 内容区并排，只覆盖可视区。
+   pointer-events:none + user-select:none —— 纯装饰，不拦截终端交互，
+   也不进入 xterm 的选区模型（复制永远选不到行号/时间戳）。 */
+.term-gutter {
+  position: absolute;
+  left: 8px;
+  top: 4px;
+  bottom: 4px;
+  width: var(--term-gutter-w);
+
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+
+  font-family: var(--term-font-family);
+  font-size: calc(var(--term-font-size) * 0.82);
+  line-height: 1;
+  color: var(--text-dim);
+}
+.term-gutter .tg-line {
+  position: absolute;
+  left: 0;
+  right: 5px;
+
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+
+  white-space: nowrap;
+}
+.term-gutter .tg-no {
+  flex: 0 0 var(--tg-no-w, 5ch);
+
+  color: var(--cyan);
+
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  opacity: 0.9;
+}
+.term-gutter .tg-time {
+  display: none;
+
+  flex: 0 0 10ch;
+
+  color: var(--text-dim);
+
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  opacity: 0.7;
+}
+.terminal.gutter-time .term-gutter .tg-time {
+  display: inline-block;
+}
 /* xterm 实例容器：每会话一个，绝对定位填满 .terminal，xterm 自行管理滚动。
-   左/上/下保留 12px 呼吸边；右侧故意贴边（right:0）——xterm 的自绘滚动条
-   绑在内容区右边缘，容器右留白会让滚动条悬空离窗口边缘 12px，
+   左侧为行号层让位；左/上/下保留 12px 呼吸边；右侧故意贴边（right:0）——xterm
+   的自绘滚动条绑在内容区右边缘，容器右留白会让滚动条悬空离窗口边缘 12px，
    贴边后滚动条正好在窗口最右侧浮于内容之上。 */
 .term-instance {
   position: absolute;
-  left: 8px;
+  left: calc(8px + var(--term-gutter-w));
   top: 4px;
   bottom: 4px;
   right: 0;

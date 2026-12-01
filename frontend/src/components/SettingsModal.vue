@@ -196,6 +196,8 @@ const PANELS: PanelDef[] = [
         rows: [
           { key: 'colorPrompt', title: '彩色提示符', desc: '登录后为无颜色的远端 shell 配置彩色 PS1 与 ls/grep 颜色；远端已有彩色配置（oh-my-zsh 等）时自动跳过，不覆盖用户设置', kind: 'switch', keywords: '彩色 提示符 颜色 prompt ps1 注入 高亮' },
           { key: 'scrollback', title: '回滚缓冲区', desc: '可向上滚动的历史行数', kind: 'range', min: 1000, max: 100000, step: 1000, unit: ' 行', keywords: '回滚 缓冲 历史 行数 scrollback' },
+          { key: 'termLineNumbers', title: '显示行号', desc: '终端左侧显示绝对行号（含回滚历史），只覆盖可视区域，不参与文本选择与复制；开启后终端可用宽度略减', kind: 'switch', keywords: '行号 左侧 gutter 边栏 line number 显示 标记' },
+          { key: 'termTimeStamps', title: '显示行时间戳', desc: '在行号左侧显示每行内容写入的本地时间（精确到秒，按写入批次近似）；需先开启行号', kind: 'switch', disabledKey: 'termLineNumbers', keywords: '时间戳 时间 timestamp 行 时间线 gutter 记录' },
           { key: 'commandHistoryLimit', title: '历史命令条数', desc: '右侧历史命令面板每个会话保留的最大条数，超出后丢弃最旧的记录；仅保存在内存中，关闭会话即清空。允许 10~500 条', kind: 'number', width: 100, min: 10, max: 500, step: 10, unit: ' 条', keywords: '命令历史 历史 条数 上限 记录 history command 面板' },
           { key: 'trimOnCopy', title: '复制时去除行尾空格', kind: 'switch', keywords: '复制 行尾空格 修剪 trim copy' },
           { key: 'pasteGuard', title: '粘贴保护', desc: '多行粘贴时弹窗确认，避免误执行', kind: 'switch', keywords: '粘贴 保护 确认 paste 安全' },
